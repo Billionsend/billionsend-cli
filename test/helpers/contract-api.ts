@@ -57,6 +57,8 @@ export interface SuppressionRow {
   /** Set on a domain entry: every address at this exact domain. */
   domain?: string;
   origin: "bounce" | "complaint" | "manual";
+  /** Why the entry is blocked; unset answers null, as on an entry SES wrote. */
+  note?: string;
   createdAt: string;
 }
 
@@ -438,6 +440,7 @@ export async function startContractApi(
     removable: s.origin === "manual",
     origin: s.origin,
     source_id: null,
+    note: s.note ?? null,
     created_at: s.createdAt,
   });
 
@@ -1450,7 +1453,13 @@ export async function startContractApi(
         seen.add(key);
         let row = [...store.suppressions.values()].find((s) => s.email === key);
         if (!row) {
-          row = { id: randomUUID(), email: key, origin: body.origin ?? "manual", createdAt: now() };
+          row = {
+            id: randomUUID(),
+            email: key,
+            origin: body.origin ?? "manual",
+            note: body.note,
+            createdAt: now(),
+          };
           store.suppressions.set(row.id, row);
         }
         data.push({ object: "suppression", id: row.id });
@@ -1464,7 +1473,14 @@ export async function startContractApi(
           fail(422, "validation_error", `domains: ${key} is a public mailbox provider`);
         let row = [...store.suppressions.values()].find((s) => s.domain === key);
         if (!row) {
-          row = { id: randomUUID(), email: null, domain: key, origin: "manual", createdAt: now() };
+          row = {
+            id: randomUUID(),
+            email: null,
+            domain: key,
+            origin: "manual",
+            note: body.note,
+            createdAt: now(),
+          };
           store.suppressions.set(row.id, row);
         }
         data.push({ object: "suppression", id: row.id });
