@@ -196,24 +196,17 @@ export function createBillionSendTarget(http: Http, log: Logger, baseUrl = "the 
    * Oldest first, whatever order the instance lists in: the plan takes the
    * first row matching a name or endpoint, and a re-run must pick the same one.
    */
-  async function listAll<T extends { id: string }>(
-    path: string,
-    { paged = true }: { paged?: boolean } = {},
-  ): Promise<T[]> {
+  async function listAll<T extends { id: string }>(path: string): Promise<T[]> {
     type Row = T & { created_at: string };
     const rows: Row[] = [];
     let after: string | undefined;
     const guard = cursorGuard(path);
     for (;;) {
-      // An unpaged list (GET /topics) takes no paging parameters and answers has_more: false.
-      const { body } = await api.get<ListPage<Row>>(
-        path,
-        paged ? { query: { limit: 100, after } } : {},
-      );
+      const { body } = await api.get<ListPage<Row>>(path, { query: { limit: 100, after } });
       const data = pageItems<Row>(path, body, after);
       guard(data, after);
       rows.push(...data);
-      if (!paged || body.has_more !== true || data.length === 0) {
+      if (body.has_more !== true || data.length === 0) {
         return rows.sort(
           (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
         );
@@ -266,7 +259,7 @@ export function createBillionSendTarget(http: Http, log: Logger, baseUrl = "the 
     ] = await Promise.all([
       listAll<{ id: string; shared?: boolean }>("/domains"),
       listAll<TargetProperty>("/contact-properties"),
-      listAll<TopicWire>("/topics", { paged: false }),
+      listAll<TopicWire>("/topics"),
       listAll<TargetSegment>("/segments"),
       listAll<WebhookWire>("/webhooks"),
       listAll<{ id: string }>("/templates"),

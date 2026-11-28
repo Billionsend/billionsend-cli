@@ -1,6 +1,6 @@
 {
   "name": "@billionsend/cli",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Migrate an email account to BillionSend (contacts, segments, topics, properties, templates, webhooks, domains and suppressions; re-run safe) and send broadcasts and emails from your terminal",
   "license": "MIT",
   "type": "module",

@@ -538,6 +538,20 @@ describe("writers", () => {
 });
 
 describe("readState", () => {
+  it("lists every topic, paging past the 20 a page holds by default", async () => {
+    const extra: string[] = [];
+    for (let i = 0; i < 21; i++) {
+      extra.push(
+        ok(await target.createTopic({ name: `bulk-${i}`, defaultSubscription: "opt_in" })).id,
+      );
+    }
+    const state = await target.readState();
+    expect(state.topics).toHaveLength(23);
+    expect(new Set(state.topics.map((t) => t.id)).size).toBe(23);
+    expect(state.topics.slice(0, 2).map((t) => t.id)).toEqual([ids.topic, ids.privateTopic]);
+    for (const id of extra) ok(await target.deleteTopic(id));
+  });
+
   it("lists every resource with domain records and template bodies, paging past 100 rows", async () => {
     for (let i = 0; i < 101; i++) {
       ok(await target.createSegment({ name: `page-${i}` }));
@@ -551,7 +565,7 @@ describe("readState", () => {
       {
         id: ids.domain,
         name: "acme.dev",
-        region: "us-east-1",
+        region: "us-east-2",
         status: "pending",
         records: expect.arrayContaining([
           expect.objectContaining({ record: "DKIM", type: "CNAME" }),

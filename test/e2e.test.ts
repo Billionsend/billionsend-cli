@@ -123,8 +123,7 @@ async function api<T>(target: ContractApi, path: string, init: RequestInit = {})
   return (await response.json()) as T;
 }
 const list = async <T>(target: ContractApi, path: string): Promise<T[]> =>
-  // GET /topics takes no paging parameters.
-  (await api<{ data: T[] }>(target, path === "/topics" ? path : `${path}?limit=100`)).data;
+  (await api<{ data: T[] }>(target, `${path}?limit=100`)).data;
 const post = <T>(target: ContractApi, path: string, body: unknown): Promise<T> =>
   api<T>(target, path, { method: "POST", body: JSON.stringify(body) });
 
@@ -153,11 +152,11 @@ beforeAll(async () => {
   // whose description differs (an update).
   const verified = await post<{ id: string }>(cloud, "/domains", {
     name: "example.com",
-    region: "us-east-1",
+    region: "us-east-2",
   });
   const sender = cloud.store.domains.get(verified.id);
   if (sender) sender.status = "verified";
-  await post(cloud, "/domains", { name: "legacy.example.net", region: "us-east-1" });
+  await post(cloud, "/domains", { name: "legacy.example.net", region: "us-east-2" });
   await post(cloud, "/topics", {
     name: "Newsletter",
     description: "Old description",

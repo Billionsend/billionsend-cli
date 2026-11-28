@@ -329,7 +329,7 @@ export async function startContractApi(
     store.domains.set(id, {
       id,
       name: `${options.slug ?? "team"}.${options.sharedInboxDomain}`,
-      region: "us-east-1",
+      region: "us-east-2",
       status: "verified",
       customReturnPath: "send",
       openTracking: false,
@@ -490,6 +490,7 @@ export async function startContractApi(
     id: b.id,
     name: b.name,
     segment_id: b.segmentId,
+    audience_id: b.segmentId,
     status: b.status,
     created_at: b.createdAt,
     scheduled_at: null,
@@ -806,7 +807,7 @@ export async function startContractApi(
       const row: DomainRow = {
         id: randomUUID(),
         name,
-        region: body.region ?? "us-east-1",
+        region: body.region ?? "us-east-2",
         status: "pending",
         customReturnPath: returnPath,
         openTracking: body.open_tracking ?? false,
@@ -901,22 +902,16 @@ export async function startContractApi(
       return { object: "contact_property", id: p.id, deleted: true };
     },
 
-    // Topics (one unpaged list: the document gives GET /topics no paging parameters)
-    "GET /topics": () => ({
-      object: "list",
-      data: [...store.topics.values()]
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-        .map((t) => ({
-          id: t.id,
-          name: t.name,
-          ...(t.description !== undefined ? { description: t.description } : {}),
-          default_subscription: t.defaultSubscription,
-          visibility: t.visibility,
-          domain_id: null,
-          created_at: t.createdAt,
-        })),
-      has_more: false,
-    }),
+    "GET /topics": ({ url }) =>
+      listPage(store.topics.values(), url, (t) => ({
+        id: t.id,
+        name: t.name,
+        ...(t.description !== undefined ? { description: t.description } : {}),
+        default_subscription: t.defaultSubscription,
+        visibility: t.visibility,
+        domain_id: null,
+        created_at: t.createdAt,
+      })),
     "POST /topics": ({ body }: { body: AnyBody }) => {
       if (body.name.length > TOPIC_NAME_MAX)
         fail(422, "validation_error", `name: at most ${TOPIC_NAME_MAX} characters`);
@@ -1189,6 +1184,7 @@ export async function startContractApi(
       return {
         ...broadcastItem(b),
         object: "broadcast",
+        group_id: null,
         from: b.from,
         subject: b.subject,
         reply_to: b.replyTo,
@@ -1312,9 +1308,11 @@ export async function startContractApi(
       deleteContact(c.id);
       return { object: "contact", contact: c.id, deleted: true };
     },
-    "GET /contacts/{id}/topics": ({ params }) => {
+    "GET /contacts/{id}/topics": ({ params, url }) => {
       const c = store.contacts.get(params.id ?? "") ?? notFound("Contact");
-      return { object: "list", data: contactTopics(c.id), has_more: false };
+      const limit = Number(url.searchParams.get("limit") ?? 20);
+      const rows = contactTopics(c.id);
+      return { object: "list", data: rows.slice(0, limit), has_more: rows.length > limit };
     },
     "PATCH /contacts/{id}/topics": ({ params, body }) => {
       const c = store.contacts.get(params.id ?? "") ?? notFound("Contact");
