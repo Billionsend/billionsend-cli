@@ -298,9 +298,11 @@ async function execute(
         if (enabled.ok) domainByName.set(place.domain, enabled.domain);
       }
     }
-    const entries = effectiveEntries(snap.inboxEntries.get(inbox.inbox_id) ?? [], snap.orgEntries);
-    const receiveAllow = entries.filter(
-      (e) => e.direction === "receive" && e.list_type === "allow",
+    const receiveAllow = effectiveEntries(
+      snap.inboxEntries.get(inbox.inbox_id) ?? [],
+      snap.orgEntries,
+      "receive",
+      "allow",
     );
     const safety =
       receiveAllow.length > 0
@@ -409,7 +411,7 @@ async function execute(
         outcome.webhooks.push({ endpoint: hook.url, status: "exists", events, dropped });
         continue;
       }
-      const filter = webhookInboxFilter(hook, targetIdOf);
+      const filter = webhookInboxFilter(hook, snap.amInboxes, targetIdOf);
       if (filter.ids !== null && filter.ids.length === 0) {
         outcome.webhooks.push({
           endpoint: hook.url,
@@ -420,10 +422,17 @@ async function execute(
         });
         continue;
       }
+      if (filter.ids !== null && filter.missing.length > 0) {
+        outcome.manual.push({
+          title: `Webhook ${hook.url} covers inboxes that are not on BillionSend yet`,
+          detail: `${filter.missing.join(", ")} were left out of its inbox filter; add them to the webhook once they exist.`,
+        });
+      }
       if (hook.pod_ids && hook.pod_ids.length > 0) {
         outcome.manual.push({
           title: `Webhook ${hook.url} was limited to pods`,
-          detail: "BillionSend has no pods, so the endpoint takes every inbox.",
+          detail:
+            "BillionSend has no pods: the webhook is limited to the inboxes those pods held today, so an inbox added to a pod later is not covered.",
         });
       }
       if (!apply) {
@@ -448,7 +457,25 @@ async function execute(
         outcome.failures.push({ resource: "webhooks", key: hook.url, message: made.message });
         continue;
       }
-      if (!hook.enabled) await target.disableWebhook(made.id);
+      if (!hook.enabled) {
+        const off = await target.disableWebhook(made.id);
+        if (!off.ok) {
+          // Left enabled where AgentMail had it off: never report it as created disabled.
+          outcome.webhooks.push({
+            endpoint: hook.url,
+            status: "failed",
+            events,
+            dropped,
+            detail: `created but could not be disabled: ${off.message}`,
+          });
+          outcome.failures.push({
+            resource: "webhooks",
+            key: hook.url,
+            message: `created enabled, and disabling it failed (${off.message}); disable it by hand`,
+          });
+          continue;
+        }
+      }
       outcome.webhooks.push({
         endpoint: hook.url,
         status: "created",

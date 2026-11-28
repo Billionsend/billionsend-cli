@@ -135,6 +135,11 @@ describe("migrate --from agentmail", { timeout: 90_000 }, () => {
     expect(inbox("support@acme.test")).toBeUndefined();
     // The shared-domain inbox needs no DNS: same name, the team's shared address.
     expect(inbox("agent1@acme.billionsend.test")).toBeDefined();
+    // Its own list is a reply block only: the organization's receive allow list still applies to it.
+    expect(inbox("agent1@acme.billionsend.test")?.safety).toEqual({
+      accept_from: "allowlist",
+      allowlist: ["*@partner.example", "vip@friend.example"],
+    });
     expect(fake.writes).toEqual([]);
     const afterFirst = report();
     expect(afterFirst.inboxes.find((i) => i.source === "support@acme.test")).toMatchObject({

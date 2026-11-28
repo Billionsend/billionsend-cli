@@ -1,4 +1,4 @@
-import type { AmEntry, AmWebhook } from "./source.js";
+import type { AmEntry, AmInbox, AmWebhook } from "./source.js";
 
 /*
  * How an AgentMail account maps onto BillionSend. Pure functions, no I/O: the
@@ -80,16 +80,27 @@ export function carriesSecret(secret: string): boolean {
   return bytes >= 24 && bytes <= 64;
 }
 
-/** A webhook's target filter: AgentMail inbox ids → BillionSend inbox ids; null = every inbox. */
+/**
+ * A webhook's target filter: the inboxes it named plus every inbox of the pods it
+ * named (as of now), as BillionSend inbox ids; null = every inbox. `missing` are
+ * source inboxes with no BillionSend inbox yet.
+ */
 export function webhookInboxFilter(
-  hook: Pick<AmWebhook, "inbox_ids">,
+  hook: Pick<AmWebhook, "inbox_ids" | "pod_ids">,
+  inboxes: readonly Pick<AmInbox, "inbox_id" | "pod_id">[],
   idOf: ReadonlyMap<string, string>,
 ): { ids: string[] | null; missing: string[] } {
-  if (!hook.inbox_ids || hook.inbox_ids.length === 0) return { ids: null, missing: [] };
+  const named = new Set((hook.inbox_ids ?? []).map((i) => i.toLowerCase()));
+  const pods = new Set(hook.pod_ids ?? []);
+  if (named.size === 0 && pods.size === 0) return { ids: null, missing: [] };
+  for (const inbox of inboxes) {
+    if (inbox.pod_id !== undefined && pods.has(inbox.pod_id))
+      named.add(inbox.inbox_id.toLowerCase());
+  }
   const ids: string[] = [];
   const missing: string[] = [];
-  for (const inbox of hook.inbox_ids) {
-    const id = idOf.get(inbox.toLowerCase());
+  for (const inbox of named) {
+    const id = idOf.get(inbox);
     if (id) ids.push(id);
     else missing.push(inbox);
   }
@@ -101,11 +112,22 @@ export const allowlistEntry = (e: AmEntry): string =>
   e.entry_type === "domain" ? `*@${e.entry.toLowerCase()}` : e.entry.toLowerCase();
 
 /**
- * The entries that apply to one inbox: its own when it has any (a narrower scope
- * overrides a broader one), else the organization's.
+ * The entries of one list (one direction and type) that apply to an inbox: its
+ * own when it has any, else the organization's. Each list overrides on its own: an
+ * inbox with a reply block list still takes the organization's receive allow list.
  */
-export function effectiveEntries(inbox: readonly AmEntry[], org: readonly AmEntry[]): AmEntry[] {
-  return [...(inbox.length > 0 ? inbox : org)].filter((e) => e.read_only !== true);
+export function effectiveEntries(
+  inbox: readonly AmEntry[],
+  org: readonly AmEntry[],
+  direction: AmEntry["direction"],
+  type: AmEntry["list_type"],
+): AmEntry[] {
+  const of = (entries: readonly AmEntry[]) =>
+    entries.filter(
+      (e) => e.direction === direction && e.list_type === type && e.read_only !== true,
+    );
+  const own = of(inbox);
+  return own.length > 0 ? own : of(org);
 }
 
 export interface SuppressionPlan {
