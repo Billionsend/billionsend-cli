@@ -456,7 +456,8 @@ export async function startContractApi(
         value: "u.billiondns.com",
       });
     }
-    return rows;
+    // Every record is a plain, DNS-only record: the document requires both fields on each one.
+    return rows.map((row) => ({ ...row, routing_policy: "simple", proxy_status: "disable" }));
   };
 
   const suppressionItem = (s: SuppressionRow) => ({
@@ -801,6 +802,7 @@ export async function startContractApi(
             limit: limits.emailsPerDay,
             sent: 0,
             received: 0,
+            by_kind: { transactional: 0, broadcast: 0, automation: 0 },
             resets_at: "2026-01-02T00:00:00.000Z",
           },
           monthly: {
@@ -808,11 +810,22 @@ export async function startContractApi(
             limit: limits.emailsPerMonth,
             sent: 0,
             received: 0,
+            by_kind: { transactional: 0, broadcast: 0, automation: 0 },
             resets_at: "2026-02-01T00:00:00.000Z",
             starts_at: start,
             overage_enabled: monthly,
             overage_usd_per_1k: monthly ? 0.6 : null,
           },
+        },
+        receiving: {
+          per: "month",
+          used: 0,
+          limit: null,
+          overage_enabled: false,
+          overage_used: 0,
+          hard_cap: null,
+          storage_bytes: 0,
+          storage_limit_bytes: null,
         },
         contacts: { used: store.contacts.size, limit: limits.contacts },
         segments: { used: store.segments.size, limit: null },
