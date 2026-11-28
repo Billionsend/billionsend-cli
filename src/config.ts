@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { AGENTMAIL_RESOURCES, type AgentMailResource } from "./agentmail/resources.js";
 import { CLOUD_API_URL, TRADEMARK_NOTICE, VERSION } from "./meta.js";
 import { PROVIDERS, type ProviderId, RESOURCES, type Resource } from "./model.js";
 import { providers } from "./providers/index.js";
@@ -7,6 +8,10 @@ import { COLOR_MODES, type ColorMode } from "./theme.js";
 import { stripTrailingSlashes } from "./utils.js";
 
 export type Command = "migrate" | "plan" | "apply" | "status" | "rollback" | "help" | "version";
+
+/** Where a migration can start: the Resend pipeline (plan files, rollback) or the AgentMail one. */
+export type SourceId = ProviderId | "agentmail";
+const SOURCES: readonly SourceId[] = [...PROVIDERS, "agentmail"];
 
 export type KeySource = "env" | "flag" | "stdin" | "prompt";
 
@@ -34,7 +39,7 @@ export interface Config {
   command: Command;
   /** `migrate apply <file>` */
   planFile: string | null;
-  from: ProviderId | null;
+  from: SourceId | null;
   fromKey: KeyInput;
   toKey: KeyInput;
   /** Trailing slash stripped; The default API URL unless --to-url / BILLIONSEND_BASE_URL says otherwise. */
@@ -44,6 +49,9 @@ export interface Config {
   rpsGiven: boolean;
   only: Resource[] | null;
   skip: Resource[];
+  /** --only / --skip of an AgentMail migration, in its own vocabulary (the Resend lists are empty then). */
+  agentmailOnly: AgentMailResource[] | null;
+  agentmailSkip: AgentMailResource[];
   /** --segment: Resend segments (names or ids) to migrate; empty = the whole account. */
   segment: string[];
   /** Which of PLAN_OPTIONS the command line set itself (a default is not given). */
@@ -81,8 +89,12 @@ export const RPS_HEADROOM = 2;
 export const TARGET_KEY_ENV = "BILLIONSEND_API_KEY";
 export const TARGET_URL_ENV = "BILLIONSEND_BASE_URL";
 
-/** RESEND_API_KEY for `resend`. */
-export const sourceKeyEnv = (provider: ProviderId): string => `${provider.toUpperCase()}_API_KEY`;
+/** RESEND_API_KEY for `resend`, AGENTMAIL_API_KEY for `agentmail`. */
+export const sourceKeyEnv = (provider: SourceId): string => `${provider.toUpperCase()}_API_KEY`;
+
+/** The brand's own spelling. */
+export const sourceLabel = (source: SourceId): string =>
+  source === "agentmail" ? "AgentMail" : providers[source].label;
 
 const OPTIONS = {
   from: { type: "string" },
@@ -115,20 +127,22 @@ const SUBCOMMANDS = ["plan", "apply", "status", "rollback"] as const;
 const GRAMMAR =
   "billionsend migrate --from resend | migrate plan | migrate apply [plan.json] | migrate status | migrate rollback";
 
-function resourceList(flag: string, value: string | undefined): Resource[] | null {
+function resourceList<R extends string>(
+  flag: string,
+  value: string | undefined,
+  known: readonly R[],
+): R[] | null {
   if (value === undefined) return null;
   const names = value
     .split(",")
     .map((name) => name.trim())
     .filter((name) => name !== "");
   for (const name of names) {
-    if (!(RESOURCES as readonly string[]).includes(name)) {
-      throw new ConfigError(
-        `Unknown resource \`${name}\` in ${flag}. Known: ${RESOURCES.join(", ")}`,
-      );
+    if (!(known as readonly string[]).includes(name)) {
+      throw new ConfigError(`Unknown resource \`${name}\` in ${flag}. Known: ${known.join(", ")}`);
     }
   }
-  return names as Resource[];
+  return names as R[];
 }
 
 /** `--segment a --segment "b,c"` → [a, b, c]; names with a comma can be given by id. */
@@ -223,20 +237,40 @@ export function parseConfig(
   const json = values.json === true;
   const nonInteractive = values["non-interactive"] === true || json || !stdinIsTTY;
 
-  let from: ProviderId | null = null;
+  let from: SourceId | null = null;
   if (values.from !== undefined) {
-    if (!(PROVIDERS as readonly string[]).includes(values.from)) {
+    if (!(SOURCES as readonly string[]).includes(values.from)) {
       throw new ConfigError(
-        `Unknown provider \`${values.from}\`. Supported: ${PROVIDERS.join(", ")}`,
+        `Unknown provider \`${values.from}\`. Supported: ${SOURCES.join(", ")}`,
       );
     }
-    from = values.from as ProviderId;
+    from = values.from as SourceId;
   }
   const needsSource = command === "migrate" || command === "plan" || command === "apply";
   if (needsSource && from === null && planFile === null) {
     throw new ConfigError(
-      `Missing --from <provider>. Only \`resend\` is supported: billionsend migrate${sub === undefined ? "" : ` ${sub}`} --from resend`,
+      `Missing --from <provider>. Supported: ${SOURCES.join(", ")}: billionsend migrate${sub === undefined ? "" : ` ${sub}`} --from resend`,
     );
+  }
+  if (from === "agentmail") {
+    // Every step of the AgentMail migration is safe to repeat, so it has no plan file, state to roll back or resume cursor.
+    if (command !== "migrate" && command !== "plan") {
+      throw new ConfigError(
+        `\`migrate ${command}\` is for Resend. An AgentMail migration is \`migrate --from agentmail\` or \`migrate plan --from agentmail\`; run it again to continue.`,
+      );
+    }
+    for (const flag of [
+      "segment",
+      "on-conflict",
+      "include-sent",
+      "fresh-webhook-secrets",
+      "fresh",
+      "out",
+    ] as const) {
+      if (values[flag] !== undefined) {
+        throw new ConfigError(`--${flag} applies to a Resend migration only.`);
+      }
+    }
   }
 
   const fromKey = keyInput(
@@ -262,7 +296,7 @@ export function parseConfig(
   if (nonInteractive && needsTarget) {
     if (needsSource && fromKey.source === "prompt") {
       throw new ConfigError(
-        `Missing ${providers[from ?? "resend"].label} API key. Set ${sourceKeyEnv(from ?? "resend")} or pass --from-key-stdin (non-interactive mode never prompts).`,
+        `Missing ${sourceLabel(from ?? "resend")} API key. Set ${sourceKeyEnv(from ?? "resend")} or pass --from-key-stdin (non-interactive mode never prompts).`,
       );
     }
     if (toKey.source === "prompt") {
@@ -315,8 +349,12 @@ export function parseConfig(
     toUrl,
     rps,
     rpsGiven,
-    only: resourceList("--only", values.only),
-    skip: resourceList("--skip", values.skip) ?? [],
+    only: from === "agentmail" ? null : resourceList("--only", values.only, RESOURCES),
+    skip: from === "agentmail" ? [] : (resourceList("--skip", values.skip, RESOURCES) ?? []),
+    agentmailOnly:
+      from === "agentmail" ? resourceList("--only", values.only, AGENTMAIL_RESOURCES) : null,
+    agentmailSkip:
+      from === "agentmail" ? (resourceList("--skip", values.skip, AGENTMAIL_RESOURCES) ?? []) : [],
     segment: segmentList(values.segment),
     given: new Set(PLAN_OPTIONS.filter((name) => values[name] !== undefined)),
     onConflict,
@@ -346,6 +384,8 @@ function minimal(command: "help" | "version"): Config {
     rpsGiven: false,
     only: null,
     skip: [],
+    agentmailOnly: null,
+    agentmailSkip: [],
     segment: [],
     given: new Set(),
     onConflict: "upsert",
@@ -369,6 +409,7 @@ export function helpText(): string {
 Usage
   billionsend migrate --from resend                          connect, choose resources, plan, confirm, apply, summary
   billionsend migrate plan --from resend [--out plan.json]   read-only; exit 0 nothing to do, 2 changes, 1 error
+  billionsend migrate --from agentmail                       AgentMail: domains, inboxes, lists, webhooks, history (safe to run again; \`migrate plan --from agentmail\` only reads)
   billionsend migrate apply [plan.json] [--yes]              apply a saved plan (with the options it was made with), or plan and apply in one go
   billionsend migrate status                                 what the last run created and what is left
   billionsend migrate rollback [--yes]                       delete only what this tool created
@@ -376,7 +417,7 @@ Usage
   billionsend --help | --version
 
 Options
-  --from <provider>          source provider; only \`resend\` exists
+  --from <provider>          source provider: resend or agentmail
   --from-key-stdin           read the source API key from stdin (first line)
   --from-key <key>           source API key as an argument (visible in process lists; prefer the env var)
   --to-url <url>             BillionSend API URL (default ${CLOUD_API_URL})
@@ -385,7 +426,7 @@ Options
   --rps <n>                  requests per second against the source (default ${DEFAULT_RPS}). Resend's team limit is ${MAX_RPS}, shared
                              with your production sending; the CLI prints the limit it detects and warns above it.
                              Go past ${MAX_RPS} only after Resend raised your limit (up to ${RPS_CEILING})
-  --only <a,b>               migrate only these resources
+  --only <a,b>               migrate only these resources (for agentmail: ${AGENTMAIL_RESOURCES.join(", ")})
   --skip <a,b>               skip these resources; \`enrichment\` is the per-contact properties/topics pass
   --segment <name|id>        only these Resend segments: the segments, their members and the members' enrichment.
                              Repeat the flag or separate with commas; an unknown name or id exits 1 and lists the segments
@@ -410,6 +451,8 @@ Resources
 ${sendHelpText()}
 Environment
   RESEND_API_KEY             source API key (full access; the tool only reads from Resend)
+  AGENTMAIL_API_KEY          source API key for --from agentmail (read only)
+  AGENTMAIL_BASE_URL         AgentMail API URL (default https://api.agentmail.to; https://api.agentmail.eu for the EU region)
   ${TARGET_KEY_ENV}        BillionSend API key (full access)
   ${TARGET_URL_ENV}       BillionSend API URL, same as --to-url
   NO_COLOR                   disable colors
@@ -419,6 +462,7 @@ Environment
 Files (mode 0600, never a key)
   .billionsend/migrate-state.json    ids created, resume cursors, plan hash
   .billionsend/migrate-report.json   the last run's report, also as migrate-report.md
+  .billionsend/agentmail-state.json  an AgentMail run: the messages already imported; agentmail-report.md is its report
 
 Exit codes
   0 ok · 1 error · 2 plan has changes (plan only) · 3 partial, some items failed (details in the report)

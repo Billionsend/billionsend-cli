@@ -8,7 +8,7 @@ import {
   TARGET_URL_ENV,
 } from "./config.js";
 import type { Context } from "./context.js";
-import { AuthError, createHttp } from "./http.js";
+import { AuthError, createHttp, type HttpClient } from "./http.js";
 import { CLOUD_API_URL, USER_AGENT, VERSION } from "./meta.js";
 import { type ProviderId, RESOURCES, type Resource, type TargetUsage } from "./model.js";
 import type { Progress, StepHandle } from "./progress.js";
@@ -28,6 +28,8 @@ export interface SourceSession {
 
 export interface TargetSession {
   target: BillionSendTarget;
+  /** The same connection, for the callers that write what the Resend target has no method for. */
+  http: HttpClient;
   usage: TargetUsage;
   baseUrl: string;
 }
@@ -44,7 +46,7 @@ export function printHeader(ctx: Context, text: string): void {
   out.write(`\n${dim(wrapIndent(text))}\n\n`);
 }
 
-async function resolveKey(
+export async function resolveKey(
   ctx: Context,
   input: KeyInput,
   { label, envName, flag }: { label: string; envName: string; flag: string },
@@ -144,7 +146,7 @@ export async function connectTarget(ctx: Context): Promise<TargetSession> {
   const where = baseUrl === CLOUD_API_URL ? "" : ` (${baseUrl})`;
   const plan = usage.plan === null ? "no plan limits" : `plan ${capitalize(usage.plan)}`;
   ctx.out.write(`${ok(SYM.ok)} BillionSend${where} ${dim("·")} ${plan}\n`);
-  return { target, usage, baseUrl };
+  return { target, http, usage, baseUrl };
 }
 
 /** Source read events → one progress step per label, closed on `done`. */

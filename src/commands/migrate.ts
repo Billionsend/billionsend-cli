@@ -1,3 +1,4 @@
+import { runAgentMail } from "../agentmail/run.js";
 import {
   type ApplyOutcome,
   applyPlan,
@@ -349,6 +350,7 @@ export async function execute(ctx: Context, prepared: Prepared): Promise<number>
 
 /** Interactive end to end: connect → choose resources → plan → confirm → apply → summary. */
 export async function migrate(ctx: Context): Promise<number> {
+  if (ctx.config.from === "agentmail") return runAgentMail(ctx, "migrate");
   const providerId = ctx.config.from ?? "resend";
   return execute(ctx, await prepare(ctx, providerId));
 }

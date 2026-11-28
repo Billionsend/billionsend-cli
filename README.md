@@ -11,6 +11,8 @@ npx @billionsend/cli migrate rollback                         # deletes only wha
 npx @billionsend/cli broadcasts send --help                   # sending: broadcasts, emails, segments, contact imports
 ```
 
+AgentMail has its own run, `migrate --from agentmail` (see [Moving from AgentMail](#moving-from-agentmail)).
+
 Node 18 or newer; no dependencies. Install once with `npm install -g @billionsend/cli`, then run `billionsend`.
 
 ## What moves
@@ -60,6 +62,8 @@ billionsend emails send --from "Leo <leo@mail.example.com>" --to you@example.com
 | Variable               | Meaning                                                                                                                  |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `RESEND_API_KEY`       | Source key (full access; the tool only ever reads). Alternatives: `--from-key-stdin`, or a masked prompt in a terminal.  |
+| `AGENTMAIL_API_KEY`    | Source key for `--from agentmail` (the tool only ever reads). Same alternatives.                                         |
+| `AGENTMAIL_BASE_URL`   | AgentMail API URL; `https://api.agentmail.eu` for the EU region. Unset, `https://api.agentmail.to`.                      |
 | `BILLIONSEND_API_KEY`  | BillionSend key (full access). Alternatives: `--to-key-stdin`, or a masked prompt; the send commands take `--key-stdin`. |
 | `BILLIONSEND_BASE_URL` | BillionSend API URL. Same as `--to-url`. Unset, the target is `https://api.billionsend.com`, like the SDKs.              |
 | `NO_COLOR`             | Disables ANSI colors.                                                                                                    |
@@ -84,6 +88,25 @@ Exit codes: 0 ok · 1 error · 2 plan has changes (`plan` only) · 3 partial, so
 ## Files
 
 `.billionsend/migrate-state.json` (every id created, resume cursors, the plan hash) and `.billionsend/migrate-report.{json,md}` are written next to where you run the tool, mode 0600. `.billionsend/` is appended to `.gitignore` when one exists there. No file ever contains a key.
+
+## Moving from AgentMail
+
+```sh
+npx @billionsend/cli migrate plan --from agentmail     # read-only; exit 0 nothing left to do, 2 there is work, 1 error
+npx @billionsend/cli migrate --from agentmail          # plan, confirm, apply, report
+```
+
+AgentMail has no plan file, state to roll back or resume cursor: every step is safe to repeat, so a second run continues and `migrate apply`, `status` and `rollback` refuse `--from agentmail`. `--only` and `--skip` take `domains`, `inboxes`, `lists`, `webhooks` and `messages`; `--report <file>` sets where the Markdown report goes (default `.billionsend/agentmail-report.md`, with its JSON beside it).
+
+| AgentMail | BillionSend |
+| --- | --- |
+| Domains | Added with their DNS records, which the report lists. An inbox on a domain waits for the domain to verify; run the command again after the records are in, and it turns receiving on and creates the inbox. |
+| Inboxes | An inbox on your own domain keeps its address. One on AgentMail's own domain gets the same name on your shared inbox address; the report maps old to new. A display name becomes the from name. A deactivated inbox is not created. A name BillionSend reserves, or one in use, fails and is listed. |
+| Lists | A receive allow list becomes the inbox's allowlist (mail from anyone else is held for review). The organization's send block list becomes manual suppressions. Receive block, reply and send allow lists, and an inbox's own send block list, have no equivalent and are listed with their entries. |
+| Webhooks | URL, enabled state and inbox filter; `message.received` is `email.received`, `message.sent` / `delivered` / `bounced` / `complained` / `opened` are the `email.*` events of the same name, `message.rejected` is `email.failed`, `domain.verified` is `domain.updated`. Spam, blocked, security and calendar events have none. A `whsec_` signing secret is carried over; any other is replaced by a new one, printed once and never written to a file. |
+| Messages | Received mail only, through `POST /inboxes/{inbox_id}/messages/import`: raw bytes with the original time, the AgentMail thread id and the read state (no `unread` label means read). Mail the inbox sent, a message past the plan's received-mail retention window and one over 25 MiB are counted and left out. Imported mail spends no receiving allowance and announces nothing. BillionSend answers `duplicate` to bytes an inbox holds, so a lost `.billionsend/agentmail-state.json` costs time, not duplicates. |
+
+The report also has the steps to switch a domain's MX records without losing mail, and a table of AgentMail SDK calls with the BillionSend calls that replace them. Not migrated: drafts, custom labels, signatures, pods, calendars and API keys. AgentMail is only read, and its signed download URLs never get its API key.
 
 ## Security
 

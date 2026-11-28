@@ -109,7 +109,9 @@ export async function apply(ctx: Context): Promise<number> {
     );
   }
   // The file's options already decide the resources: no picker.
-  const prepared = await prepare(ctx, config.from ?? saved.source, { pick: false });
+  // An AgentMail run has no plan file (parseConfig refuses `apply --from agentmail`).
+  const from = config.from === "agentmail" ? saved.source : (config.from ?? saved.source);
+  const prepared = await prepare(ctx, from, { pick: false });
   if (saved.target.baseUrl !== prepared.baseUrl) {
     throw new Error(
       `${config.planFile} was made for ${saved.target.baseUrl}; connected to ${prepared.baseUrl}.`,

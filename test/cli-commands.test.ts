@@ -352,7 +352,7 @@ describe("arguments", () => {
     expect(more.stderr).toContain("Unexpected argument `second`.");
     const noProvider = await run(["migrate", "plan"]);
     expect(noProvider.stderr).toContain(
-      "Missing --from <provider>. Only `resend` is supported: billionsend migrate plan --from resend",
+      "Missing --from <provider>. Supported: resend, agentmail: billionsend migrate plan --from resend",
     );
     const bare = await run(["migrate"]);
     expect(bare.stderr).toContain("billionsend migrate --from resend");
