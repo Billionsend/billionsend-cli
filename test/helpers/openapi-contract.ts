@@ -172,9 +172,12 @@ export function checkRequest(
   }
   const bodyProblems: string[] = [];
   // A multipart request is checked against the multipart schema, its fields parsed into an object.
-  const mediaType = headers["content-type"]?.startsWith("multipart/form-data")
+  const contentType = headers["content-type"] ?? "";
+  const mediaType = contentType.startsWith("multipart/form-data")
     ? "multipart/form-data"
-    : "application/json";
+    : contentType.startsWith("message/rfc822")
+      ? "message/rfc822"
+      : "application/json";
   const content = matched.operation.requestBody?.content?.[mediaType];
   if (content?.schema) {
     if (!hasBody) {

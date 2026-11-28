@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
@@ -47,7 +47,25 @@ export interface DomainRow {
   trackingSubdomain: string | null;
   unsubscribeSubdomain: string | null;
   shared: boolean;
+  /** Receiving turned on (PATCH capabilities.receiving); only a verified domain may. */
+  receiving?: boolean;
   createdAt: string;
+}
+
+/** An inbox the fake holds, with the messages imported into it (keyed by the sha256 of their bytes). */
+export interface InboxRow {
+  id: string;
+  emailAddress: string;
+  name: string;
+  fromName: string | null;
+  safety: unknown;
+  domainId: string;
+  shared: boolean;
+  createdAt: string;
+  messages: Map<
+    string,
+    { id: string; threadKey: string | null; receivedAt: string; read: boolean; raw: string }
+  >;
 }
 
 export interface SuppressionRow {
@@ -94,6 +112,7 @@ export interface Store {
   /** contactId → topicId → subscribed */
   topicSubscriptions: Map<string, Map<string, boolean>>;
   domains: Map<string, DomainRow>;
+  inboxes: Map<string, InboxRow>;
   webhooks: Map<
     string,
     {
@@ -267,6 +286,7 @@ const PLAN_LIMITS: Record<
   },
 };
 
+const RESERVED_INBOX_NAMES = new Set(["support", "admin", "postmaster", "abuse", "noreply"]);
 const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 /** Consumer mailbox providers the API refuses as a domain suppression. */
 const PUBLIC_MAILBOX_DOMAINS = new Set(["gmail.com", "outlook.com", "yahoo.com"]);
@@ -277,6 +297,13 @@ class HttpError {
     readonly status: number,
     readonly name: string,
     readonly message: string,
+  ) {}
+}
+/** A handler's answer with a status other than 200 (an operation the document answers 201). */
+class Reply {
+  constructor(
+    readonly status: number,
+    readonly body: unknown,
   ) {}
 }
 const fail = (status: number, name: string, message: string): never => {
@@ -305,6 +332,7 @@ export async function startContractApi(
     segmentMembers: new Set(),
     topicSubscriptions: new Map(),
     domains: new Map(),
+    inboxes: new Map(),
     webhooks: new Map(),
     templates: new Map(),
     broadcasts: new Map(),
@@ -444,6 +472,29 @@ export async function startContractApi(
     created_at: s.createdAt,
   });
 
+  const inboxItem = (i: InboxRow) => ({
+    id: i.id,
+    name: i.name,
+    email_address: i.emailAddress,
+    from_name: i.fromName,
+    unread: 0,
+    last_received: null,
+    created_at: i.createdAt,
+    updated_at: i.createdAt,
+    kind: "agent",
+    shared: i.shared,
+    expires_at: null,
+  });
+  const inboxDetail = (i: InboxRow) => ({
+    ...inboxItem(i),
+    object: "inbox",
+    domain_id: i.domainId,
+    receiving_address: null,
+    drafts: 0,
+    quarantined: 0,
+    pending_approval: 0,
+  });
+
   const domainItem = (d: DomainRow) => ({
     id: d.id,
     name: d.name,
@@ -473,7 +524,7 @@ export async function startContractApi(
       powered_by: null,
       powered_by_effective: true,
     },
-    capabilities: { sending: "enabled", receiving: "disabled" },
+    capabilities: { sending: "enabled", receiving: d.receiving === true ? "enabled" : "disabled" },
     receiving_catch_all: false,
     send_transactional_to_unsubscribed: false,
     shared: d.shared,
@@ -842,6 +893,11 @@ export async function startContractApi(
         if (label && !LABEL_RE.test(label))
           fail(422, "validation_error", "Invalid subdomain label");
       }
+      if (body.capabilities?.receiving === "enabled") {
+        if (d.status !== "verified")
+          fail(422, "validation_error", "Receiving needs a verified domain");
+        d.receiving = true;
+      }
       if (body.open_tracking !== undefined) d.openTracking = body.open_tracking;
       if (body.click_tracking !== undefined) d.clickTracking = body.click_tracking;
       if (body.tracking_subdomain !== undefined)
@@ -854,6 +910,89 @@ export async function startContractApi(
       const d = store.domains.get(params.id ?? "") ?? notFound("Domain");
       store.domains.delete(d.id);
       return { object: "domain", id: d.id, deleted: true };
+    },
+
+    // Inboxes
+    "GET /inboxes": ({ url }) => listPage(store.inboxes.values(), url, inboxItem),
+    "POST /inboxes": ({ body }: { body: AnyBody }) => {
+      let address: string;
+      let domain: DomainRow | undefined;
+      if (typeof body.email_address === "string") {
+        address = body.email_address.toLowerCase();
+        domain = [...store.domains.values()].find(
+          (d) => !d.shared && address.endsWith(`@${d.name}`),
+        );
+        if (!domain) fail(422, "validation_error", "The address is not on one of your domains");
+        if (domain?.status !== "verified" || domain.receiving !== true)
+          fail(422, "validation_error", "The domain is not verified or does not receive mail");
+      } else {
+        domain = [...store.domains.values()].find((d) => d.shared);
+        const username = String(body.username ?? "").toLowerCase();
+        if (!domain) fail(422, "validation_error", "No shared inbox domain");
+        if (!/^[a-z0-9][a-z0-9._-]{0,62}[a-z0-9]$/.test(username))
+          fail(422, "validation_error", "username: invalid");
+        if (RESERVED_INBOX_NAMES.has(username))
+          fail(422, "validation_error", "username: this name is reserved");
+        address = `${username}@${domain?.name}`;
+      }
+      if ([...store.inboxes.values()].some((i) => i.emailAddress === address))
+        fail(409, "conflict", "That address is in use");
+      const row: InboxRow = {
+        id: randomUUID(),
+        emailAddress: address,
+        name: address,
+        fromName: typeof body.from_name === "string" ? body.from_name : null,
+        safety: body.safety ?? null,
+        domainId: domain?.id ?? "",
+        shared: domain?.shared === true,
+        createdAt: now(),
+        messages: new Map(),
+      };
+      store.inboxes.set(row.id, row);
+      return new Reply(201, inboxDetail(row));
+    },
+    "POST /inboxes/{inbox_id}/messages/import": ({
+      params,
+      url,
+      body,
+    }: {
+      params: Record<string, string>;
+      url: URL;
+      body: unknown;
+    }) => {
+      const ref = decodeURIComponent(params.inbox_id ?? "").toLowerCase();
+      const inbox =
+        store.inboxes.get(ref) ??
+        [...store.inboxes.values()].find((i) => i.emailAddress === ref) ??
+        notFound("Inbox");
+      const raw = typeof body === "string" ? body : "";
+      if (raw === "") fail(422, "validation_error", "The body must be the message to import");
+      const receivedAt = String(url.searchParams.get("received_at"));
+      if (Date.now() - Date.parse(receivedAt) > 90 * 86_400_000)
+        fail(422, "message_too_old", "The message is older than the retention window");
+      const sha = createHash("sha256").update(raw).digest("hex");
+      const held = inbox.messages.get(sha);
+      if (held)
+        return {
+          object: "inbox_import",
+          id: held.id,
+          thread_id: randomUUID(),
+          status: "duplicate",
+        };
+      const id = randomUUID();
+      inbox.messages.set(sha, {
+        id,
+        threadKey: url.searchParams.get("thread_key"),
+        receivedAt,
+        read: url.searchParams.get("read") === "true",
+        raw,
+      });
+      return new Reply(201, {
+        object: "inbox_import",
+        id,
+        thread_id: randomUUID(),
+        status: "imported",
+      });
     },
 
     // Contact properties
@@ -1572,6 +1711,8 @@ export async function startContractApi(
         for (const [name, value] of form.entries())
           fields[name] = typeof value === "string" ? value : await value.text();
         body = fields;
+      } else if (contentType.startsWith("message/rfc822")) {
+        body = raw;
       } else if (raw !== "") {
         try {
           body = JSON.parse(raw);
@@ -1630,7 +1771,10 @@ export async function startContractApi(
         return answer(res, null, 501, error(501, "not_implemented", key));
       }
       try {
-        return answer(res, matched, 200, handler({ url, params: matched.params, body, headers }));
+        const result = handler({ url, params: matched.params, body, headers });
+        return result instanceof Reply
+          ? answer(res, matched, result.status, result.body)
+          : answer(res, matched, 200, result);
       } catch (e) {
         if (e instanceof HttpError)
           return answer(res, matched, e.status, error(e.status, e.name, e.message));

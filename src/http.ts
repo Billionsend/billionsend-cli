@@ -359,8 +359,8 @@ export function createHttp(options: HttpOptions): HttpClient {
       authorization: `Bearer ${options.token}`,
       "user-agent": options.userAgent,
       accept: "application/json",
-      // A FormData body sets its own multipart content type, boundary included.
-      ...(body === undefined || body instanceof FormData
+      // A FormData body sets its own multipart content type, boundary included; bytes name theirs in `headers`.
+      ...(body === undefined || body instanceof FormData || body instanceof Uint8Array
         ? {}
         : { "content-type": "application/json" }),
       ...extraHeaders,
@@ -377,7 +377,10 @@ export function createHttp(options: HttpOptions): HttpClient {
       headers,
       ...(body === undefined
         ? {}
-        : { body: body instanceof FormData ? body : JSON.stringify(body) }),
+        : {
+            body:
+              body instanceof FormData || body instanceof Uint8Array ? body : JSON.stringify(body),
+          }),
     };
 
     const repeatable = idempotent || REPEATABLE_METHODS.has(method);

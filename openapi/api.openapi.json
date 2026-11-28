@@ -5457,6 +5457,11 @@
                 "quota.warning",
                 "quota.reached",
                 "quota.paused",
+                "plan_limit.warning",
+                "plan_limit.reached",
+                "receiving.warning",
+                "receiving.reached",
+                "receiving.overage_started",
                 "contact.created",
                 "contact.updated",
                 "contact.deleted",
@@ -5905,6 +5910,11 @@
                 "quota.warning",
                 "quota.reached",
                 "quota.paused",
+                "plan_limit.warning",
+                "plan_limit.reached",
+                "receiving.warning",
+                "receiving.reached",
+                "receiving.overage_started",
                 "contact.created",
                 "contact.updated",
                 "contact.deleted",
@@ -18880,7 +18890,7 @@
             }
           },
           "403": {
-            "description": "A key held to one domain bound this to another domain, or unbound it; refused to a sending-only key, a key held to one inbox (restricted_api_key)",
+            "description": "A key held to one domain bound this to another domain, or unbound it, or the team is at its segment limit (plan_limit_reached); refused to a sending-only key, a key held to one inbox (restricted_api_key)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21882,7 +21892,7 @@
             }
           },
           "403": {
-            "description": "A key held to one domain bound this to another domain, or unbound it; refused to a sending-only key, a key held to one inbox (restricted_api_key)",
+            "description": "A key held to one domain bound this to another domain, or unbound it, or the team is at its topic limit (plan_limit_reached); refused to a sending-only key, a key held to one inbox (restricted_api_key)",
             "content": {
               "application/json": {
                 "schema": {
@@ -26357,7 +26367,7 @@
             }
           },
           "403": {
-            "description": "Restricted API key: refused to a sending-only key, a key held to one domain, a key held to one inbox (restricted_api_key)",
+            "description": "The team is at its template limit (plan_limit_reached); refused to a sending-only key, a key held to one domain, a key held to one inbox (restricted_api_key)",
             "content": {
               "application/json": {
                 "schema": {
@@ -27060,7 +27070,7 @@
             }
           },
           "403": {
-            "description": "Restricted API key: refused to a sending-only key, a key held to one domain, a key held to one inbox (restricted_api_key)",
+            "description": "The team is at its template limit (plan_limit_reached); refused to a sending-only key, a key held to one domain, a key held to one inbox (restricted_api_key)",
             "content": {
               "application/json": {
                 "schema": {
@@ -34983,6 +34993,268 @@
               },
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "tags": [
+          "Inboxes"
+        ]
+      }
+    },
+    "/inboxes/{inbox_id}/messages/import": {
+      "post": {
+        "operationId": "inboxes.messages.import",
+        "summary": "Import a message",
+        "description": "Writes one historic message, sent as the request body in RFC 5322 form (`Content-Type: message/rfc822`, at most 25 MiB), into the inbox: for moving a mailbox over from another provider. It is not receiving: the message spends no receiving allowance, is not screened, judged or forwarded, and announces nothing (no `email.received`, no `inbox.*` event, nothing on the stream), but it is searchable, threaded and readable over the thread routes and IMAP like any other message. The plan's message size and storage cap still apply, and a message older than the team's received-mail retention window is refused, since the next retention pass would remove it. Sending the same bytes to the same inbox again changes nothing and answers `duplicate`.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The inbox ID or its email address, such as support@example.com"
+            },
+            "required": true,
+            "description": "The inbox ID or its email address, such as support@example.com",
+            "name": "inbox_id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "When the source mailbox received the message (ISO 8601). A time in the future counts as now."
+            },
+            "required": true,
+            "description": "When the source mailbox received the message (ISO 8601). A time in the future counts as now.",
+            "name": "received_at",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "The source mailbox's id of the thread this message belonged to. Messages sent with the same key land in one thread of this inbox. Without it the message is threaded by its References and In-Reply-To headers."
+            },
+            "required": false,
+            "description": "The source mailbox's id of the thread this message belonged to. Messages sent with the same key land in one thread of this inbox. Without it the message is threaded by its References and In-Reply-To headers.",
+            "name": "thread_key",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "Whether the source mailbox had the message read (default false)."
+            },
+            "required": false,
+            "description": "Whether the source mailbox had the message read (default false).",
+            "name": "read",
+            "in": "query"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "message/rfc822": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The inbox already held this message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": [
+                        "inbox_import"
+                      ]
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "The ID of the stored email"
+                    },
+                    "thread_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "The thread it is in"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "imported",
+                        "duplicate"
+                      ],
+                      "description": "duplicate: this inbox already held the same bytes; nothing changed"
+                    }
+                  },
+                  "required": [
+                    "object",
+                    "id",
+                    "thread_id",
+                    "status"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "201": {
+            "description": "Message imported",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "enum": [
+                        "inbox_import"
+                      ]
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "The ID of the stored email"
+                    },
+                    "thread_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "The thread it is in"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "imported",
+                        "duplicate"
+                      ],
+                      "description": "duplicate: this inbox already held the same bytes; nothing changed"
+                    }
+                  },
+                  "required": [
+                    "object",
+                    "id",
+                    "thread_id",
+                    "status"
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed, unknown or revoked API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "403": {
+            "description": "The plan's received-mail storage is full, or the key may not import; refused to a sending-only key, a key held to one inbox (restricted_api_key)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "404": {
+            "description": "Inbox not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "413": {
+            "description": "The body is over 25 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "422": {
+            "description": "No message in the body, a bad parameter, a message over the plan's size, or one older than the retention window",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "429": {
+            "description": "Over the rate limit (rate_limit_exceeded, with Retry-After)",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request may be retried; sent with rate_limit_exceeded",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
               }
             }
           }
