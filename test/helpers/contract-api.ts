@@ -485,6 +485,8 @@ export async function startContractApi(
     kind: "agent",
     shared: i.shared,
     expires_at: null,
+    pod_id: null,
+    semantic_search: false,
   });
   const inboxDetail = (i: InboxRow) => ({
     ...inboxItem(i),
@@ -502,6 +504,7 @@ export async function startContractApi(
     status: d.status,
     created_at: d.createdAt,
     region: d.region,
+    pod_id: null,
     open_tracking: d.openTracking,
     click_tracking: d.clickTracking,
     tracking_subdomain: d.trackingSubdomain,
@@ -1185,6 +1188,7 @@ export async function startContractApi(
         status: w.status,
         events: w.events,
         inbox_ids: null,
+        pod_id: null,
       })),
     "POST /webhooks": ({ body }: { body: AnyBody }) => {
       if (!String(body.endpoint).startsWith("https://"))
@@ -1219,6 +1223,7 @@ export async function startContractApi(
         status: w.status,
         events: w.events,
         inbox_ids: null,
+        pod_id: null,
         signing_secret: w.secret,
         previous_secret_expires_at: null,
       };

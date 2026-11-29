@@ -432,7 +432,7 @@ async function execute(
         outcome.manual.push({
           title: `Webhook ${hook.url} was limited to pods`,
           detail:
-            "BillionSend has no pods: the webhook is limited to the inboxes those pods held today, so an inbox added to a pod later is not covered.",
+            "The migration does not create pods: the webhook is limited to the inboxes those pods held today, so an inbox added to a pod later is not covered.",
         });
       }
       if (!apply) {

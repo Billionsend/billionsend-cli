@@ -189,7 +189,7 @@ export function renderReport(o: Outcome, applied: boolean): string {
   for (const m of o.manual) out.push(`- **${m.title}.** ${m.detail}`);
   out.push(
     "",
-    "Also not migrated: messages the inbox sent, drafts, custom labels, pods, calendars and API keys (create new keys in the dashboard).",
+    "Also not migrated: messages the inbox sent, drafts, custom labels, pods, calendars and API keys (create pods with `pods.create`, and new keys in the dashboard).",
     "",
   );
   if (o.failures.length > 0) {

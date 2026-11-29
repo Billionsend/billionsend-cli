@@ -85,8 +85,18 @@ export const SDK_ROWS: readonly SdkRow[] = [
     note: "Server-sent events: resume with Last-Event-ID, up to 24 hours back.",
   },
   {
-    agentmail: "pods.*, calendars, apps, inbox API keys",
-    billionsend: "(none)",
-    note: "No pods or calendars: keep inboxes together in one team. Create API keys in the dashboard.",
+    agentmail: "pods.*",
+    billionsend: "pods.create / list / get / update / delete, pods.usage.get",
+    note: "A pod holds a tenant's inboxes, domains, webhooks and keys; pass pod_id when you create them. The migration does not create pods: create one per tenant first.",
+  },
+  {
+    agentmail: "calendars",
+    billionsend: "inboxes.calendar.*",
+    note: "Every inbox has one calendar: create events, read the agenda and answer invitations. Events are not migrated.",
+  },
+  {
+    agentmail: "apps, inbox API keys",
+    billionsend: "apiKeys.create (key held to one inbox)",
+    note: "Create API keys in the dashboard or with apiKeys.create; a key can be held to one inbox, one domain or one pod.",
   },
 ];
