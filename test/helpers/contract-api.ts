@@ -312,7 +312,19 @@ const fail = (status: number, name: string, message: string): never => {
 const notFound = (what: string): never => fail(404, "not_found", `${what} not found`);
 
 export async function startContractApi(
-  options: { plan?: Plan; sharedInboxDomain?: string; slug?: string } = {},
+  options: {
+    plan?: Plan;
+    sharedInboxDomain?: string;
+    slug?: string;
+    /**
+     * Refuses a request the handler would have served: a test's way to make one write fail
+     * where the store alone would not. `operation` is `METHOD template`.
+     */
+    refuse?: (
+      operation: string,
+      body: unknown,
+    ) => { status: number; name: string; message: string } | undefined;
+  } = {},
 ): Promise<ContractApi> {
   const plan = options.plan ?? "pro";
   const limits = PLAN_LIMITS[plan];
@@ -1787,6 +1799,15 @@ export async function startContractApi(
           `${key}: documented, but the contract API in this repository has no handler for it`,
         );
         return answer(res, null, 501, error(501, "not_implemented", key));
+      }
+      const refusal = options.refuse?.(key, body);
+      if (refusal) {
+        return answer(
+          res,
+          matched,
+          refusal.status,
+          error(refusal.status, refusal.name, refusal.message),
+        );
       }
       try {
         const result = handler({ url, params: matched.params, body, headers });

@@ -22,6 +22,8 @@ export interface FakeMessage {
   raw: string;
   /** The size the API reports; defaults to the raw text's length. */
   size?: number;
+  /** How the raw download goes wrong: no URL in the answer, a 404 at the URL, or more bytes than the size said. */
+  download?: "no-url" | "missing" | "oversize";
 }
 
 export interface FakeEntry {
@@ -34,6 +36,7 @@ export interface FakeEntry {
 
 export interface FakeAccount {
   inboxes: {
+    pod_id?: string;
     inbox_id: string;
     email: string;
     display_name?: string;
@@ -51,6 +54,7 @@ export interface FakeAccount {
     enabled: boolean;
     event_types?: string[];
     inbox_ids?: string[];
+    pod_ids?: string[];
     created_at: string;
   }[];
   /** Per inbox: its messages (a thread is the set sharing `thread`). */
@@ -69,6 +73,9 @@ export interface FakeAgentMail {
   account: FakeAccount;
   close(): Promise<void>;
 }
+
+/** More than the 25 MiB the migration takes: a download that outgrows the size the API reported. */
+const OVERSIZE_BYTES = 25 * 1024 * 1024 + 1;
 
 const iso = (daysAgo: number): string => new Date(Date.now() - daysAgo * 86_400_000).toISOString();
 
@@ -276,7 +283,11 @@ export function account(): FakeAccount {
 
 export async function startFakeAgentMail(
   data: FakeAccount = account(),
-  options: { pageSize?: number } = {},
+  options: {
+    pageSize?: number;
+    /** Answers a request itself (after the key is checked) instead of the account: for the answers a healthy API never gives. */
+    override?: (path: string) => { status: number; body: unknown } | undefined;
+  } = {},
 ): Promise<FakeAgentMail> {
   const token = `am_${Math.random().toString(36).slice(2)}`;
   const requests: FakeAgentMail["requests"] = [];
@@ -309,8 +320,15 @@ export async function startFakeAgentMail(
       const message = Object.values(data.messages)
         .flat()
         .find((m) => m.id === url.pathname.slice("/download/".length));
+      if (message?.download === "missing") {
+        res.writeHead(404, { "content-type": "message/rfc822" });
+        res.end("");
+        return;
+      }
       res.writeHead(message ? 200 : 404, { "content-type": "message/rfc822" });
-      res.end(message?.raw ?? "");
+      res.end(
+        message?.download === "oversize" ? Buffer.alloc(OVERSIZE_BYTES) : (message?.raw ?? ""),
+      );
       return;
     }
     requests.push({
@@ -326,6 +344,8 @@ export async function startFakeAgentMail(
       return send(403, { name: "AuthenticationError", message: "Invalid API key" });
     }
     const path = url.pathname;
+    const overridden = options.override?.(`${path}${url.search}`);
+    if (overridden) return send(overridden.status, overridden.body);
     const sorted = <T extends { created_at: string }>(rows: T[]) =>
       [...rows].sort((a, b) => a.created_at.localeCompare(b.created_at));
     if (path === "/v0/inboxes") return send(200, page(sorted(data.inboxes), url, "inboxes"));
@@ -411,7 +431,9 @@ export async function startFakeAgentMail(
       return send(200, {
         message_id: message.id,
         size: message.raw.length,
-        download_url: `${origin}/download/${message.id}`,
+        ...(message.download === "no-url"
+          ? {}
+          : { download_url: `${origin}/download/${message.id}` }),
         expires_at: iso(-1),
       });
     }
